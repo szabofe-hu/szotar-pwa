@@ -182,11 +182,11 @@ function askClaude_(word) {
   if (!key) throw new Error('Hiányzik az ANTHROPIC_API_KEY a szkripttulajdonságokból.');
   var payload = {
     model: props.getProperty('MODEL') || 'claude-sonnet-5-5',
-    max_tokens: 1500,
+    max_tokens: 4000,
     system: SYSTEM_PROMPT,
     tools: [ENTRY_TOOL],
-    tool_choice: { type: 'tool', name: 'save_entry' },
-    messages: [{ role: 'user', content: 'Tétel: ' + word }]
+    tool_choice: { type: 'auto' },
+    messages: [{ role: 'user', content: 'Tétel: ' + word + '\nHívd meg a save_entry eszközt a bejegyzéssel.' }]
   };
   var resp = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
     method: 'post',
@@ -198,9 +198,15 @@ function askClaude_(word) {
   var code = resp.getResponseCode();
   var data = JSON.parse(resp.getContentText());
   if (code !== 200) throw new Error('Anthropic API hiba (' + code + '): ' + (data.error && data.error.message || ''));
+  var text = '';
   for (var i = 0; i < data.content.length; i++) {
-    if (data.content[i].type === 'tool_use') return data.content[i].input;
+    var c = data.content[i];
+    if (c.type === 'tool_use' && c.name === 'save_entry') return c.input;
+    if (c.type === 'text') text += c.text;
   }
+  // Tartalék: ha a modell eszközhívás helyett JSON-t írt szövegként
+  var m = text.match(/\{[\s\S]*\}/);
+  if (m) { try { var o = JSON.parse(m[0]); if (o.ipa && o.translations) return o; } catch (err) {} }
   throw new Error('A modell nem adott bejegyzést.');
 }
 
