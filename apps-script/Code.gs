@@ -31,7 +31,11 @@ function handle_(req) {
     }
     var action = req.action || 'lookup';
     if (action === 'ping') return json_({ ok: true });
-    if (action === 'list') return json_({ ok: true, rows: listRows_(Number(req.limit) || 100) });
+    if (action === 'list') {
+      var page = listRows_(Number(req.offset) || 0, Math.min(Number(req.limit) || 20, 100), String(req.q || ''));
+      return json_({ ok: true, rows: page.rows, total: page.total });
+    }
+    if (action === 'delete') return json_(deleteRow_(Number(req.row), String(req.word || '')));
     if (action === 'lookup') {
       var items = splitItems_(String(req.q || ''));
       if (!items.length) return json_({ ok: false, error: 'Üres keresés.' });
@@ -58,13 +62,39 @@ function sheet_() {
   return sh;
 }
 
-function listRows_(limit) {
+function listRows_(offset, limit, q) {
   var sh = sheet_();
   var last = sh.getLastRow();
-  if (last < 2) return [];
-  var n = Math.min(limit, last - 1);
-  var vals = sh.getRange(last - n + 1, 1, n, 7).getDisplayValues();
-  return vals.reverse().map(rowToObj_);
+  if (last < 2) return { rows: [], total: 0 };
+  var vals = sh.getRange(2, 1, last - 1, 7).getDisplayValues();
+  var key = norm_(q);
+  var out = [];
+  for (var i = vals.length - 1; i >= 0; i--) {
+    var r = vals[i];
+    if (key && norm_(r[1] + ' ' + r[3] + ' ' + r[4]).indexOf(key) === -1) continue;
+    out.push({ idx: i + 2, r: r });
+  }
+  var rows = out.slice(offset, offset + limit).map(function (x) {
+    var o = rowToObj_(x.r);
+    o.row = x.idx;
+    return o;
+  });
+  return { rows: rows, total: out.length };
+}
+
+function deleteRow_(row, word) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var sh = sheet_();
+    if (!(row >= 2 && row <= sh.getLastRow())) return { ok: false, error: 'A sor nem található, frissítsd a listát.' };
+    var current = sh.getRange(row, 2).getDisplayValue();
+    if (norm_(current) !== norm_(word)) return { ok: false, error: 'A sor időközben megváltozott, frissítsd a listát.' };
+    sh.deleteRow(row);
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function rowToObj_(r) {

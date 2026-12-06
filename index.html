@@ -72,6 +72,11 @@
   .row input { flex: 1; width: auto; min-width: 0; }
   .help { font-size: 14px; color: var(--muted); margin-top: 22px; }
   .help ol { padding-left: 20px; }
+  .hist-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .hist-actions .q { flex-basis: 100%; font-size: 14px; }
+  button.danger { color: var(--err); border-color: var(--err); }
+  button.danger-fill { border: 0; border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; background: var(--err); color: var(--bg); font-weight: 600; }
+  .hist-err { color: var(--err); font-size: 13px; flex-basis: 100%; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -101,11 +106,12 @@
 
   <section id="tab-history" hidden>
     <div class="row" style="margin-top:0">
-      <input type="text" id="filter" placeholder="Szűrés…" autocomplete="off">
+      <input type="text" id="filter" placeholder="Keresés az előzményekben…" autocomplete="off" autocapitalize="off" spellcheck="false">
       <button class="ghost" id="reload">Frissít</button>
     </div>
     <div class="status" id="hstatus" hidden></div>
     <div id="history"></div>
+    <div class="row" id="moreRow" hidden><button class="ghost" id="more" style="flex:1;padding:10px">Több betöltése</button></div>
   </section>
 
   <section id="tab-settings" hidden>
@@ -309,33 +315,87 @@
   }
 
   /* ---------- history ---------- */
-  let historyLoaded = false, historyRows = [];
-  async function loadHistory() {
+  const PAGE = 20;
+  let historyLoaded = false, hTotal = 0, hQuery = '', hSeq = 0;
+  const shown = () => $('history').children.length;
+
+  function updateHistoryFooter() {
+    const n = shown();
+    let msg;
+    if (!hTotal) msg = hQuery ? 'Nincs találat.' : 'Még nincs mentett szó.';
+    else msg = (hQuery ? hTotal + ' találat' : hTotal + ' szó a táblázatban') + (n < hTotal ? ' · ' + n + ' látható' : '');
+    setStatus($('hstatus'), msg);
+    $('moreRow').hidden = n >= hTotal;
+  }
+
+  async function loadHistory(reset = true) {
+    const seq = ++hSeq;
+    if (reset) $('history').replaceChildren();
     setStatus($('hstatus'), 'Betöltés…');
+    $('more').disabled = true;
     try {
-      const data = await api({ action: 'list', limit: 200 });
-      historyRows = data.rows; historyLoaded = true;
-      renderHistory(); setStatus($('hstatus'), historyRows.length ? '' : 'Még nincs mentett szó.');
-    } catch (e) { setStatus($('hstatus'), e.message, true); }
+      const data = await api({ action: 'list', offset: shown(), limit: PAGE, q: hQuery });
+      if (seq !== hSeq) return;
+      hTotal = data.total ?? data.rows.length;
+      historyLoaded = true;
+      $('history').append(...data.rows.map(histItem));
+      updateHistoryFooter();
+    } catch (e) {
+      if (seq === hSeq) setStatus($('hstatus'), e.message, true);
+    } finally {
+      $('more').disabled = false;
+    }
   }
-  function renderHistory() {
-    const f = $('filter').value.trim().toLowerCase();
-    const rows = historyRows.filter(r => !f || (r.word + ' ' + r.translations).toLowerCase().includes(f));
-    $('history').replaceChildren(...rows.map(r => {
-      const d = el('details', 'hist-item');
-      const s = el('summary');
-      const w = el('span'); w.append(el('span', 'w', r.word), document.createTextNode('  '), el('span', 'ipa', r.ipa));
-      s.append(w, el('span', 'd', r.date));
-      const b = el('div', 'body');
-      [['Fordítás', r.translations], ['Szinonimák', r.synonyms], ['Használat', r.usage], ['Etimológia', r.etymology]].forEach(([t, v]) => {
-        b.append(el('b', null, t), document.createTextNode(String(v || '').replace(/;\s*(?=\d+\.\s)/g, '\n')));
+
+  function histItem(r) {
+    const d = el('details', 'hist-item');
+    d._r = r;
+    const s = el('summary');
+    const w = el('span'); w.append(el('span', 'w', r.word), document.createTextNode('  '), el('span', 'ipa', r.ipa));
+    s.append(w, el('span', 'd', r.date));
+    const b = el('div', 'body');
+    [['Fordítás', r.translations], ['Szinonimák', r.synonyms], ['Használat', r.usage], ['Etimológia', r.etymology]].forEach(([t, v]) => {
+      b.append(el('b', null, t), document.createTextNode(String(v || '').replace(/;\s*(?=\d+\.\s)/g, '\n')));
+    });
+    const act = el('div', 'hist-actions');
+    const showDelete = () => {
+      const del = el('button', 'ghost danger', 'Törlés');
+      del.addEventListener('click', askDelete);
+      act.replaceChildren(del);
+    };
+    function askDelete() {
+      const yes = el('button', 'danger-fill', 'Igen, törlöm');
+      const no = el('button', 'ghost', 'Mégse');
+      no.addEventListener('click', showDelete);
+      yes.addEventListener('click', async () => {
+        yes.disabled = no.disabled = true; yes.textContent = 'Törlés…';
+        try {
+          await api({ action: 'delete', row: d._r.row, word: d._r.word });
+          const gone = d._r.row;
+          d.remove();
+          [...$('history').children].forEach(x => { if (x._r && x._r.row > gone) x._r.row--; });
+          hTotal = Math.max(0, hTotal - 1);
+          updateHistoryFooter();
+        } catch (e) {
+          showDelete();
+          act.append(el('span', 'hist-err', e.message));
+        }
       });
-      d.append(s, b);
-      return d;
-    }));
+      act.replaceChildren(el('span', 'q', 'Biztosan törlöd a táblázatból: „' + d._r.word + '”? Ez nem vonható vissza.'), yes, no);
+    }
+    showDelete();
+    b.append(act);
+    d.append(s, b);
+    return d;
   }
-  $('filter').addEventListener('input', renderHistory);
-  $('reload').addEventListener('click', loadHistory);
+
+  let filterTimer;
+  $('filter').addEventListener('input', () => {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => { hQuery = $('filter').value.trim(); loadHistory(true); }, 350);
+  });
+  $('reload').addEventListener('click', () => loadHistory(true));
+  $('more').addEventListener('click', () => loadHistory(false));
 
   /* ---------- settings ---------- */
   function fillSettings() { const c = cfg(); $('url').value = c.url; $('token').value = c.token; $('sheet').value = c.sheet; }
