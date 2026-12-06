@@ -1,0 +1,210 @@
+/**
+ * Szótár PWA – backend (Google Apps Script, a táblázathoz kötve)
+ *
+ * Script Properties (Projektbeállítások → Szkripttulajdonságok):
+ *   ANTHROPIC_API_KEY  – az Anthropic API-kulcsod (sk-ant-...)
+ *   APP_TOKEN          – tetszőleges hosszú jelszó; ugyanezt írod be a PWA beállításaiba
+ *   MODEL              – (opcionális) alapértelmezés: claude-sonnet-5-5
+ *
+ * Telepítés: Telepítés → Új telepítés → Webalkalmazás,
+ *   Végrehajtás mint: Én, Hozzáférés: Bárki. A kapott /exec URL kell a PWA-ba.
+ */
+
+var SHEET_NAME = 'Munkalap1';
+var HEADERS = ['Dátum', 'Szó / Kifejezés', 'IPA', 'Fordítás / Definiálás', 'Szinonimák (Angol)', 'Használat', 'Etimológia'];
+
+function doGet(e) {
+  return handle_(e.parameter || {});
+}
+
+function doPost(e) {
+  var body = {};
+  try { body = JSON.parse(e.postData.contents || '{}'); } catch (err) {}
+  return handle_(body);
+}
+
+function handle_(req) {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    if (!req.token || req.token !== props.getProperty('APP_TOKEN')) {
+      return json_({ ok: false, error: 'Hibás vagy hiányzó token.' });
+    }
+    var action = req.action || 'lookup';
+    if (action === 'ping') return json_({ ok: true });
+    if (action === 'list') return json_({ ok: true, rows: listRows_(Number(req.limit) || 100) });
+    if (action === 'lookup') {
+      var items = splitItems_(String(req.q || ''));
+      if (!items.length) return json_({ ok: false, error: 'Üres keresés.' });
+      if (items.length > 10) items = items.slice(0, 10);
+      var results = items.map(function (it) { return lookupOne_(it, !!req.force); });
+      return json_({ ok: true, results: results });
+    }
+    return json_({ ok: false, error: 'Ismeretlen művelet.' });
+  } catch (err) {
+    return json_({ ok: false, error: String(err && err.message || err) });
+  }
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------- táblázat ---------- */
+
+function sheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(SHEET_NAME) || ss.getSheets()[0];
+  if (sh.getLastRow() === 0) sh.appendRow(HEADERS);
+  return sh;
+}
+
+function listRows_(limit) {
+  var sh = sheet_();
+  var last = sh.getLastRow();
+  if (last < 2) return [];
+  var n = Math.min(limit, last - 1);
+  var vals = sh.getRange(last - n + 1, 1, n, 7).getDisplayValues();
+  return vals.reverse().map(rowToObj_);
+}
+
+function rowToObj_(r) {
+  return { date: r[0], word: r[1], ipa: r[2], translations: r[3], synonyms: r[4], usage: r[5], etymology: r[6] };
+}
+
+function findRow_(word) {
+  var sh = sheet_();
+  var last = sh.getLastRow();
+  if (last < 2) return null;
+  var key = norm_(word);
+  var vals = sh.getRange(2, 1, last - 1, 7).getDisplayValues();
+  for (var i = vals.length - 1; i >= 0; i--) {
+    if (norm_(vals[i][1]) === key) return { index: i + 2, row: vals[i] };
+  }
+  return null;
+}
+
+function norm_(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/* ---------- bemenet ---------- */
+
+function splitItems_(q) {
+  var seen = {}, out = [];
+  q.split(/[\n,;]+/).forEach(function (raw) {
+    var it = raw.replace(/^[\s"'“”‘’«»(\[]+|[\s"'“”‘’«»)\].,!?:]+$/g, '').trim();
+    if (!it) return;
+    var k = norm_(it);
+    if (seen[k]) return;
+    seen[k] = true;
+    out.push(it);
+  });
+  return out;
+}
+
+/* ---------- szótár ---------- */
+
+function lookupOne_(word, force) {
+  var hit = findRow_(word);
+  if (hit && !force) {
+    var o = rowToObj_(hit.row);
+    o.cached = true;
+    return o;
+  }
+  var entry = askClaude_(word);
+  var row = [
+    Utilities.formatDate(new Date(), 'Europe/Budapest', 'yyyy-MM-dd'),
+    word,
+    entry.ipa,
+    numbered_(entry.translations),
+    numbered_(entry.synonyms),
+    entry.usage || '',
+    etymologyText_(entry)
+  ];
+  var sh = sheet_();
+  if (hit) sh.getRange(hit.index, 1, 1, 7).setValues([row]);
+  else sh.appendRow(row);
+  var res = rowToObj_(row);
+  res.cached = false;
+  return res;
+}
+
+function numbered_(list) {
+  return (list || [])
+    .map(function (x, i) { return (i + 1) + '. ' + x.text + ' (' + x.cefr + ')'; })
+    .join(';\n');
+}
+
+function etymologyText_(e) {
+  var lines = (e.etymology_components || []).map(function (c) { return '• ' + c; });
+  if (e.etymology_development) lines.push(e.etymology_development);
+  if (e.spelling_note) lines.push('Helyesírás: ' + e.spelling_note);
+  return lines.join('\n');
+}
+
+var SYSTEM_PROMPT = [
+  'Magyar nyelvű angol szótár vagy. Egy angol szóhoz vagy kifejezéshez szótári bejegyzést adsz, kizárólag a save_entry eszköz hívásával.',
+  'Mezők:',
+  '- ipa: brit (RP) átírás perjelek között, hangsúlyjellel, pl. /vəʊɡ/, /ɒn ðə spɒt/. Kifejezésnél az egész kifejezést írd át.',
+  '- translations: 1–4 jelentés, a leggyakoribbal kezdve, gyakoriság szerint csökkenő sorrendben. Egy jelentés text mezője 1–3 vesszővel elválasztott magyar megfelelő vagy rövid magyar definíció (pl. "hirtelen ötlet, szeszély, kattanás"). Szófajonként eltérő jelentés külön elem. Kövesse a tétel nyelvtani alakját (kifejezésnél kifejezés, múlt idejű alaknál múlt idő). Pontosító megjegyzés zárójelben állhat.',
+  '- synonyms: 2–5 angol szinonima vagy szinonim kifejezés, a jelentésben legközelebbivel kezdve, a tétel nyelvtani formáját követve.',
+  '- cefr: A1, A2, B1, B2, C1 vagy C2. Jelentésnél az angol tétel adott jelentésének szintje (nem a magyar szóé), szinonimánál a szinonimáé. Forrás: English Vocabulary Profile (Cambridge) vagy Oxford 3000/5000, ha a szó vagy jelentés szerepel benne; jelentésenként eltérő szintet használd (pl. issue "ügy" B1, "lapszám" B2). Kifejezésnél a kifejezés saját besorolása, ennek hiányában a legritkább jelentéshordozó szó szintje. Ha egyik listában sem szerepel: C2.',
+  '- usage: 1–2 rövid magyar mondat a gyakorlati használatról: stílus/regiszter és gyakoribb beszélt nyelvi megfelelő, melyik jelentés gyakoribb egy helyzetben, tipikus előfordulás, könnyen összetéveszthető alak. Ha a szó egyik szintlistában sem szerepel, ezt is jelezd egy félmondatban.',
+  '- etymology_components: az összetétel vagy képzés elemei, egy-egy rövid magyar sorban: elem, forrásnyelv, eredeti alak, eredeti jelentés „idézőjelben”, és ha van, rokon szó (vö. ...). Egytövű szónál egyetlen sor a tő eredetéről. Ragozott alaknál a szótő etimológiája; kifejezésnél a jelentéshordozó szóé és, ha ismert, a kifejezés kialakulása.',
+  '- etymology_development: 2–4 magyar mondat arról, hogyan jutott a szó az eredeti jelentéstől a maiig.',
+  '- spelling_note: csak ha a tétel helyesírása gyanús vagy nem angol szó; ilyenkor javasold a helyes alakot. Egyébként üres.',
+  'Ne találj ki etimológiát. Ha az eredet bizonytalan vagy vitatott, írd ki, hogy „bizonytalan eredetű”, és a valószínű magyarázatot jelöld annak. Ha nem vagy biztos egy részletben, hagyd ki. Pontos évszámot csak biztos tudás esetén adj; korszakot (óangol, középangol, kora újkor) használhatsz.'
+].join('\n');
+
+var LEVEL = { type: 'string', enum: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] };
+var ITEM = { type: 'object', properties: { text: { type: 'string' }, cefr: LEVEL }, required: ['text', 'cefr'] };
+var ENTRY_TOOL = {
+  name: 'save_entry',
+  description: 'Szótári bejegyzés mentése.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      ipa: { type: 'string' },
+      translations: { type: 'array', items: ITEM },
+      synonyms: { type: 'array', items: ITEM },
+      usage: { type: 'string' },
+      etymology_components: { type: 'array', items: { type: 'string' } },
+      etymology_development: { type: 'string' },
+      spelling_note: { type: 'string' }
+    },
+    required: ['ipa', 'translations', 'synonyms', 'usage', 'etymology_components', 'etymology_development']
+  }
+};
+
+function askClaude_(word) {
+  var props = PropertiesService.getScriptProperties();
+  var key = props.getProperty('ANTHROPIC_API_KEY');
+  if (!key) throw new Error('Hiányzik az ANTHROPIC_API_KEY a szkripttulajdonságokból.');
+  var payload = {
+    model: props.getProperty('MODEL') || 'claude-sonnet-5-5',
+    max_tokens: 1500,
+    system: SYSTEM_PROMPT,
+    tools: [ENTRY_TOOL],
+    tool_choice: { type: 'tool', name: 'save_entry' },
+    messages: [{ role: 'user', content: 'Tétel: ' + word }]
+  };
+  var resp = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  });
+  var code = resp.getResponseCode();
+  var data = JSON.parse(resp.getContentText());
+  if (code !== 200) throw new Error('Anthropic API hiba (' + code + '): ' + (data.error && data.error.message || ''));
+  for (var i = 0; i < data.content.length; i++) {
+    if (data.content[i].type === 'tool_use') return data.content[i].input;
+  }
+  throw new Error('A modell nem adott bejegyzést.');
+}
+
+/** Kézi teszt az Apps Script szerkesztőből: futtasd, és nézd a naplót. */
+function teszt() {
+  Logger.log(JSON.stringify(lookupOne_('forestalled', true), null, 2));
+}

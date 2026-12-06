@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Szótár</title>
+<meta name="theme-color" content="#1f3a5f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #ffffff; --ink: #1d1f24; --muted: #6b6f78;
+    --line: #e3dfd6; --accent: #1f3a5f; --accent-ink: #fff; --chip: #eef2f7; --warn: #9a4b00; --err: #a3261c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14161a; --card: #1d2026; --ink: #e9e7e2; --muted: #9aa0aa;
+      --line: #2c3038; --accent: #8fb3e0; --accent-ink: #0e1420; --chip: #252a33; --warn: #e0a256; --err: #ff8a7f; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg);
+    padding: calc(env(safe-area-inset-top) + 12px) 16px 8px; border-bottom: 1px solid var(--line); }
+  .top { display: flex; align-items: center; gap: 8px; }
+  h1 { font-size: 20px; margin: 0; flex: 1; letter-spacing: .2px; }
+  nav { display: flex; gap: 4px; margin-top: 10px; }
+  nav button { flex: 1; border: 0; background: transparent; color: var(--muted); padding: 8px 4px;
+    font: inherit; font-size: 14px; border-bottom: 2px solid transparent; }
+  nav button.on { color: var(--ink); border-color: var(--accent); font-weight: 600; }
+  main { padding: 14px 16px 40px; max-width: 720px; margin: 0 auto; }
+  form.search { display: flex; gap: 8px; }
+  textarea, input[type=text], input[type=password], input[type=url] {
+    width: 100%; font: inherit; color: var(--ink); background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  textarea { resize: none; min-height: 46px; }
+  button.primary { border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink);
+    font: inherit; font-weight: 600; padding: 0 16px; min-height: 46px; }
+  button.ghost { border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; }
+  button:disabled { opacity: .5; }
+  .hint { color: var(--muted); font-size: 13px; margin: 6px 2px 0; }
+  .status { margin: 14px 2px; color: var(--muted); font-size: 14px; }
+  .status.err { color: var(--err); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; margin: 14px 0; overflow: hidden; }
+  .card-head { padding: 14px 16px 10px; display: flex; align-items: flex-start; gap: 10px; }
+  .word { font-size: 22px; font-weight: 650; margin: 0; word-break: break-word; }
+  .ipa { color: var(--muted); font-family: "Charis SIL", "Doulos SIL", "Gentium Plus", Georgia, serif; font-size: 17px; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+  .sec { padding: 10px 16px; border-top: 1px solid var(--line); }
+  .sec h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); font-weight: 600; }
+  .cp { user-select: all; -webkit-user-select: all; cursor: pointer; }
+  .sec .cp { user-select: all; -webkit-user-select: all; cursor: pointer; }
+  .done { color: var(--accent); font-size: 11px; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+  .sec ol { margin: 0; padding-left: 0; list-style: none; }
+  .sec li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+  .L { font-size: 12px; font-weight: 600; white-space: nowrap; align-self: center; padding: 1px 7px; border-radius: 6px; background: var(--chip); }
+  .lv-A { color: #2e7d32; } .lv-B { color: #b26a00; } .lv-C { color: #b3261e; }
+  @media (prefers-color-scheme: dark) { .lv-A { color: #8fd694; } .lv-B { color: #f0b45a; } .lv-C { color: #ff8a7f; } }
+  .ety { white-space: pre-wrap; font-size: 15px; }
+  .ety .note { color: var(--warn); }
+  .actions { display: flex; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .hist-item { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; padding: 10px 14px; }
+  .hist-item summary { list-style: none; display: flex; justify-content: space-between; gap: 10px; cursor: pointer; }
+  .hist-item summary::-webkit-details-marker { display: none; }
+  .hist-item .w { font-weight: 600; }
+  .hist-item .d { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .hist-item .body { margin-top: 8px; font-size: 14px; white-space: pre-wrap; }
+  .hist-item .body b { display: block; margin-top: 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 2px 4px; }
+  .row { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .row input { flex: 1; width: auto; min-width: 0; }
+  .help { font-size: 14px; color: var(--muted); margin-top: 22px; }
+  .help ol { padding-left: 20px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Szótár</h1>
+    <button class="ghost" id="btnSheet" title="Táblázat megnyitása">Táblázat</button>
+  </div>
+  <nav>
+    <button data-tab="lookup" class="on">Keresés</button>
+    <button data-tab="history">Előzmények</button>
+    <button data-tab="settings">Beállítások</button>
+  </nav>
+</header>
+
+<main>
+  <section id="tab-lookup">
+    <form class="search" id="form">
+      <textarea id="q" rows="1" placeholder="angol szó vagy kifejezés…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+      <button class="primary" id="go" type="submit">Keres</button>
+    </form>
+    <p class="hint">Több tételt vesszővel vagy új sorral válassz el. ReadEra-ból: jelöld ki a szót → Megosztás → Szótár.</p>
+    <div class="status" id="status" hidden></div>
+    <div id="results"></div>
+  </section>
+
+  <section id="tab-history" hidden>
+    <div class="row" style="margin-top:0">
+      <input type="text" id="filter" placeholder="Szűrés…" autocomplete="off">
+      <button class="ghost" id="reload">Frissít</button>
+    </div>
+    <div class="status" id="hstatus" hidden></div>
+    <div id="history"></div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <label for="url">Backend URL (Apps Script webalkalmazás, …/exec)</label>
+    <input type="url" id="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+    <label for="token">Token (az APP_TOKEN szkripttulajdonság)</label>
+    <input type="password" id="token" autocomplete="off">
+    <label for="sheet">Táblázat linkje</label>
+    <input type="url" id="sheet" autocomplete="off">
+    <div class="row">
+      <button class="primary" id="save">Mentés</button>
+      <button class="ghost" id="test">Kapcsolat teszt</button>
+    </div>
+    <div class="status" id="sstatus" hidden></div>
+    <div class="help">
+      <b>ReadEra bekötése</b>
+      <ol>
+        <li>Nyisd meg ezt az oldalt Edge-ben, és a menüben (⋯) válaszd: <i>Hozzáadás a telefonhoz</i> / <i>Alkalmazás telepítése</i>.</li>
+        <li>ReadEra-ban jelöld ki a szót, a felugró menüben koppints a <i>Megosztás</i> ikonra, és válaszd a <i>Szótár</i> appot.</li>
+        <li>Az app megnyílik, lekeresi a szót, és beírja a táblázatba. Ha a szó már szerepel, a mentett bejegyzést mutatja.</li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const DEFAULT_SHEET = 'https://docs.google.com/spreadsheets/d/1FZPyDQcLyB49vBkt8XtOiyX-C1ZdVGOpN2Vsu3jYZHo/edit';
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k, d = '') { try { return localStorage.getItem('szotar.' + k) ?? d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('szotar.' + k, v); } catch {} }
+  };
+  const cfg = () => ({ url: store.get('url').trim(), token: store.get('token'), sheet: store.get('sheet', DEFAULT_SHEET) });
+
+  /* ---------- tabs ---------- */
+  const tabs = document.querySelectorAll('nav button');
+  function showTab(name) {
+    tabs.forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+    ['lookup', 'history', 'settings'].forEach(t => $('tab-' + t).hidden = t !== name);
+    if (name === 'history' && !historyLoaded) loadHistory();
+  }
+  tabs.forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  $('btnSheet').addEventListener('click', () => window.open(cfg().sheet, '_blank'));
+
+  /* ---------- backend ---------- */
+  async function api(body) {
+    const { url, token } = cfg();
+    if (!url || !token) throw new Error('Előbb add meg a backend URL-t és a tokent a Beállításokban.');
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...body, token })
+    });
+    if (!r.ok) throw new Error('Hálózati hiba: ' + r.status);
+    const data = await r.json();
+    if (!data.ok) throw new Error(data.error || 'Ismeretlen hiba.');
+    return data;
+  }
+
+  function setStatus(el, msg, err = false) {
+    el.hidden = !msg; el.textContent = msg || ''; el.classList.toggle('err', err);
+  }
+
+  /* ---------- render ---------- */
+  const parseList = s => String(s || '').split(/\s*;\s*(?=\d+\.\s)|\n/).map(x => x.trim()).filter(Boolean).map(line => {
+    const m = line.match(/^\d+\.\s*(.*?)\s*\(([ABC][12])\)\s*;?\s*$/);
+    return m ? { text: m[1], lvl: m[2] } : { text: line.replace(/^\d+\.\s*/, ''), lvl: '' };
+  });
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function copyOnTap(node, labelEl, text) {
+    node.addEventListener('click', async () => {
+      const r = document.createRange(); r.selectNodeContents(node);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      let ok = false;
+      try { await navigator.clipboard.writeText(text); ok = true; } catch {}
+      document.querySelectorAll('.done').forEach(x => x.remove());
+      labelEl.append(el('span', 'done', ok ? 'másolva' : 'kijelölve'));
+    });
+  }
+
+  function listSection(title, s) {
+    const sec = el('div', 'sec');
+    sec.append(el('h3', null, title));
+    const ol = el('ol', 'cp');
+    copyOnTap(ol, sec.firstChild, String(s || ''));
+    parseList(s).forEach((it, i) => {
+      const li = el('li');
+      li.append(el('span', null, (i + 1) + '. ' + it.text));
+      if (it.lvl) li.append(el('span', 'L lv-' + it.lvl[0], it.lvl));
+      ol.append(li);
+    });
+    sec.append(ol);
+    return sec;
+  }
+
+  function speak(text) {
+    if (!('speechSynthesis' in window)) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-GB';
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  }
+
+  function renderCard(r) {
+    const card = el('article', 'card');
+    const head = el('div', 'card-head');
+    const left = el('div', 'cp'); left.style.flex = '1';
+    left.append(el('p', 'word', r.word), el('div', 'ipa', r.ipa));
+    const tag = el('span', 'badge', r.cached ? 'már a táblázatban' : 'mentve');
+    head.append(left, tag);
+    copyOnTap(left, tag, r.word + '\n' + r.ipa);
+    card.append(head, listSection('Fordítás / Definiálás', r.translations), listSection('Szinonimák (angol)', r.synonyms));
+    if (r.usage) {
+      const us = el('div', 'sec');
+      us.append(el('h3', null, 'Használat'));
+      const ub = el('div', 'ety cp', r.usage);
+      copyOnTap(ub, us.firstChild, r.usage);
+      us.append(ub);
+      card.append(us);
+    }
+    const ety = el('div', 'sec');
+    ety.append(el('h3', null, 'Etimológia'));
+    const body = el('div', 'ety cp');
+    copyOnTap(body, ety.firstChild, String(r.etymology || ''));
+    String(r.etymology || '').split('\n').forEach((line, i) => {
+      if (i) body.append(document.createTextNode('\n'));
+      const span = el('span', line.startsWith('Helyesírás:') ? 'note' : null, line);
+      body.append(span);
+    });
+    ety.append(body);
+    card.append(ety);
+    const act = el('div', 'actions');
+    const say = el('button', 'ghost', '🔊 Kiejtés');
+    say.addEventListener('click', () => speak(r.word));
+    const copy = el('button', 'ghost', 'Másolás');
+    copy.addEventListener('click', async () => {
+      const txt = [r.word + '\n' + r.ipa, r.translations, r.synonyms, r.usage, r.etymology].filter(Boolean).join('\n\n');
+      try { await navigator.clipboard.writeText(txt); copy.textContent = 'Másolva'; } catch {}
+    });
+    act.append(say, copy);
+    if (r.cached) {
+      const redo = el('button', 'ghost', 'Újragenerálás');
+      redo.addEventListener('click', () => lookup(r.word, true));
+      act.append(redo);
+    }
+    card.append(act);
+    return card;
+  }
+
+  /* ---------- lookup ---------- */
+  let busy = false;
+  async function lookup(q, force = false) {
+    q = q.trim();
+    if (!q || busy) return;
+    busy = true; $('go').disabled = true;
+    setStatus($('status'), 'Keresés: ' + q + ' …');
+    try {
+      const data = await api({ action: 'lookup', q, force });
+      const box = $('results');
+      box.replaceChildren(...data.results.map(renderCard));
+      setStatus($('status'), '');
+      historyLoaded = false;
+    } catch (e) {
+      setStatus($('status'), e.message, true);
+    } finally {
+      busy = false; $('go').disabled = false;
+    }
+  }
+
+  $('form').addEventListener('submit', e => { e.preventDefault(); lookup($('q').value); });
+  $('q').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); lookup($('q').value); }
+  });
+
+  /* ---------- share target (ReadEra → Megosztás) ---------- */
+  function cleanShared(text) {
+    let t = String(text || '').replace(/https?:\/\/\S+/g, ' ');
+    const lines = t.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    t = lines[0] || '';
+    t = t.replace(/^[\s"'“”‘’«»„(\[]+|[\s"'“”‘’«»)\].,!?:;]+$/g, '').replace(/\s+/g, ' ').trim();
+    return t;
+  }
+  function handleShare() {
+    const p = new URLSearchParams(location.search);
+    const raw = p.get('text') || p.get('title') || '';
+    if (!raw) return;
+    history.replaceState(null, '', location.pathname);
+    const q = cleanShared(raw);
+    if (!q) return;
+    $('q').value = q;
+    if (q.split(' ').length <= 6) lookup(q);
+    else setStatus($('status'), 'Hosszabb szöveg érkezett: szűkítsd a kifejezésre, majd koppints a Keres gombra.');
+  }
+
+  /* ---------- history ---------- */
+  let historyLoaded = false, historyRows = [];
+  async function loadHistory() {
+    setStatus($('hstatus'), 'Betöltés…');
+    try {
+      const data = await api({ action: 'list', limit: 200 });
+      historyRows = data.rows; historyLoaded = true;
+      renderHistory(); setStatus($('hstatus'), historyRows.length ? '' : 'Még nincs mentett szó.');
+    } catch (e) { setStatus($('hstatus'), e.message, true); }
+  }
+  function renderHistory() {
+    const f = $('filter').value.trim().toLowerCase();
+    const rows = historyRows.filter(r => !f || (r.word + ' ' + r.translations).toLowerCase().includes(f));
+    $('history').replaceChildren(...rows.map(r => {
+      const d = el('details', 'hist-item');
+      const s = el('summary');
+      const w = el('span'); w.append(el('span', 'w', r.word), document.createTextNode('  '), el('span', 'ipa', r.ipa));
+      s.append(w, el('span', 'd', r.date));
+      const b = el('div', 'body');
+      [['Fordítás', r.translations], ['Szinonimák', r.synonyms], ['Használat', r.usage], ['Etimológia', r.etymology]].forEach(([t, v]) => {
+        b.append(el('b', null, t), document.createTextNode(String(v || '').replace(/;\s*(?=\d+\.\s)/g, '\n')));
+      });
+      d.append(s, b);
+      return d;
+    }));
+  }
+  $('filter').addEventListener('input', renderHistory);
+  $('reload').addEventListener('click', loadHistory);
+
+  /* ---------- settings ---------- */
+  function fillSettings() { const c = cfg(); $('url').value = c.url; $('token').value = c.token; $('sheet').value = c.sheet; }
+  $('save').addEventListener('click', () => {
+    store.set('url', $('url').value.trim()); store.set('token', $('token').value);
+    store.set('sheet', $('sheet').value.trim() || DEFAULT_SHEET);
+    setStatus($('sstatus'), 'Elmentve.'); historyLoaded = false;
+  });
+  $('test').addEventListener('click', async () => {
+    store.set('url', $('url').value.trim()); store.set('token', $('token').value);
+    setStatus($('sstatus'), 'Teszt…');
+    try { await api({ action: 'ping' }); setStatus($('sstatus'), 'A kapcsolat működik.'); }
+    catch (e) { setStatus($('sstatus'), e.message, true); }
+  });
+
+  fillSettings();
+  if (!cfg().url) showTab('settings');
+  handleShare();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+</script>
+</body>
+</html>
