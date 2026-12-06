@@ -133,13 +133,14 @@
 
 <script>
 (() => {
+  const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbzMorHR59agApXllOzz9RYM6g3Q8Us3bOim6a9gybnULzEf8QwcvTdX2F6leqIywFWA/exec';
   const DEFAULT_SHEET = 'https://docs.google.com/spreadsheets/d/1FZPyDQcLyB49vBkt8XtOiyX-C1ZdVGOpN2Vsu3jYZHo/edit';
   const $ = id => document.getElementById(id);
   const store = {
     get(k, d = '') { try { return localStorage.getItem('szotar.' + k) ?? d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem('szotar.' + k, v); } catch {} }
   };
-  const cfg = () => ({ url: store.get('url').trim(), token: store.get('token'), sheet: store.get('sheet', DEFAULT_SHEET) });
+  const cfg = () => ({ url: (store.get('url') || DEFAULT_URL).trim(), token: store.get('token'), sheet: store.get('sheet', DEFAULT_SHEET) });
 
   /* ---------- tabs ---------- */
   const tabs = document.querySelectorAll('nav button');
@@ -351,7 +352,7 @@
   });
 
   fillSettings();
-  if (!cfg().url) showTab('settings');
+  if (!cfg().token) showTab('settings');
   handleShare();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
