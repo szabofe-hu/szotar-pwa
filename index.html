@@ -72,6 +72,10 @@
   .row input { flex: 1; width: auto; min-width: 0; }
   .help { font-size: 14px; color: var(--muted); margin-top: 22px; }
   .help ol { padding-left: 20px; }
+  .hist-item[open] { padding: 0; border: 0; background: transparent; }
+  .hist-item[open] > summary { display: none; }
+  .hist-item > .card { margin: 0; }
+  .card > .hist-actions { padding: 0 16px 14px; margin-top: 0; }
   .hist-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
   .hist-actions .q { flex-basis: 100%; font-size: 14px; }
   button.danger { color: var(--err); border-color: var(--err); }
@@ -223,12 +227,12 @@
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
 
-  function renderCard(r) {
+  function renderCard(r, opts = {}) {
     const card = el('article', 'card');
     const head = el('div', 'card-head');
     const left = el('div', 'cp'); left.style.flex = '1';
     left.append(el('p', 'word', r.word), el('div', 'ipa', r.ipa));
-    const tag = el('span', 'badge', r.cached ? 'már a táblázatban' : 'mentve');
+    const tag = el('span', 'badge', opts.badge || (r.cached ? 'már a táblázatban' : 'mentve'));
     head.append(left, tag);
     copyOnTap(left, tag, r.word + '\n' + r.ipa);
     card.append(head, listSection('Fordítás / Definiálás', r.translations), listSection('Szinonimák (angol)', r.synonyms));
@@ -262,7 +266,7 @@
     act.append(say, copy);
     if (r.cached) {
       const redo = el('button', 'ghost', 'Újragenerálás');
-      redo.addEventListener('click', () => lookup(r.word, true));
+      redo.addEventListener('click', () => { showTab('lookup'); $('q').value = r.word; scrollTo(0, 0); lookup(r.word, true); });
       act.append(redo);
     }
     card.append(act);
@@ -353,39 +357,45 @@
     const s = el('summary');
     const w = el('span'); w.append(el('span', 'w', r.word), document.createTextNode('  '), el('span', 'ipa', r.ipa));
     s.append(w, el('span', 'd', r.date));
-    const b = el('div', 'body');
-    [['Fordítás', r.translations], ['Szinonimák', r.synonyms], ['Használat', r.usage], ['Etimológia', r.etymology]].forEach(([t, v]) => {
-      b.append(el('b', null, t), document.createTextNode(String(v || '').replace(/;\s*(?=\d+\.\s)/g, '\n')));
-    });
-    const act = el('div', 'hist-actions');
-    const showDelete = () => {
+    d.append(s);
+    let card = null;
+    d.addEventListener('toggle', () => {
+      if (!d.open || card) return;
+      card = renderCard({ ...d._r, cached: true }, { badge: d._r.date });
+      const act = card.querySelector('.actions');
+      const close = el('button', 'ghost', 'Bezár');
+      close.addEventListener('click', () => { d.open = false; });
+      const confirmBox = el('div', 'hist-actions');
+      confirmBox.hidden = true;
       const del = el('button', 'ghost danger', 'Törlés');
-      del.addEventListener('click', askDelete);
-      act.replaceChildren(del);
-    };
-    function askDelete() {
-      const yes = el('button', 'danger-fill', 'Igen, törlöm');
-      const no = el('button', 'ghost', 'Mégse');
-      no.addEventListener('click', showDelete);
-      yes.addEventListener('click', async () => {
-        yes.disabled = no.disabled = true; yes.textContent = 'Törlés…';
-        try {
-          await api({ action: 'delete', row: d._r.row, word: d._r.word });
-          const gone = d._r.row;
-          d.remove();
-          [...$('history').children].forEach(x => { if (x._r && x._r.row > gone) x._r.row--; });
-          hTotal = Math.max(0, hTotal - 1);
-          updateHistoryFooter();
-        } catch (e) {
-          showDelete();
-          act.append(el('span', 'hist-err', e.message));
-        }
+      act.append(close, del);
+      function hideConfirm() { confirmBox.hidden = true; confirmBox.replaceChildren(); del.disabled = false; }
+      del.addEventListener('click', () => {
+        del.disabled = true;
+        const yes = el('button', 'danger-fill', 'Igen, törlöm');
+        const no = el('button', 'ghost', 'Mégse');
+        no.addEventListener('click', hideConfirm);
+        yes.addEventListener('click', async () => {
+          yes.disabled = no.disabled = true; yes.textContent = 'Törlés…';
+          try {
+            await api({ action: 'delete', row: d._r.row, word: d._r.word });
+            const gone = d._r.row;
+            d.remove();
+            [...$('history').children].forEach(x => { if (x._r && x._r.row > gone) x._r.row--; });
+            hTotal = Math.max(0, hTotal - 1);
+            updateHistoryFooter();
+          } catch (e) {
+            hideConfirm();
+            confirmBox.hidden = false;
+            confirmBox.append(el('span', 'hist-err', e.message));
+          }
+        });
+        confirmBox.replaceChildren(el('span', 'q', 'Biztosan törlöd a táblázatból: „' + d._r.word + '”? Ez nem vonható vissza.'), yes, no);
+        confirmBox.hidden = false;
       });
-      act.replaceChildren(el('span', 'q', 'Biztosan törlöd a táblázatból: „' + d._r.word + '”? Ez nem vonható vissza.'), yes, no);
-    }
-    showDelete();
-    b.append(act);
-    d.append(s, b);
+      card.append(confirmBox);
+      d.append(card);
+    });
     return d;
   }
 
