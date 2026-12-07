@@ -40,7 +40,7 @@ function handle_(req) {
       var items = splitItems_(String(req.q || ''));
       if (!items.length) return json_({ ok: false, error: 'Üres keresés.' });
       if (items.length > 10) items = items.slice(0, 10);
-      var results = items.map(function (it) { return lookupOne_(it, !!req.force); });
+      var results = items.map(function (it) { return lookupOne_(it, !!req.force, req.ety !== false && req.ety !== 'false'); });
       return json_({ ok: true, results: results });
     }
     return json_({ ok: false, error: 'Ismeretlen művelet.' });
@@ -134,22 +134,35 @@ function splitItems_(q) {
 
 /* ---------- szótár ---------- */
 
-function lookupOne_(word, force) {
+function lookupOne_(word, force, ety) {
   var hit = findRow_(word);
   if (hit && !force) {
     var o = rowToObj_(hit.row);
     o.cached = true;
+    // Meglévő sor, de hiányzik az etimológia és most kérték: csak az üres cellákat pótoljuk
+    if (ety && !String(hit.row[6] || '').trim()) {
+      var add = askClaude_(word, true);
+      var sh0 = sheet_();
+      o.etymology = etymologyText_(add);
+      sh0.getRange(hit.index, 7).setValue(o.etymology);
+      if (!String(hit.row[5] || '').trim()) {
+        o.usage = add.usage || '';
+        sh0.getRange(hit.index, 6).setValue(o.usage);
+      }
+    }
     return o;
   }
-  var entry = askClaude_(word);
+  var entry = askClaude_(word, ety);
+  var usage = entry.usage || '';
+  if (!ety && entry.spelling_note) usage += (usage ? '\n' : '') + 'Helyesírás: ' + entry.spelling_note;
   var row = [
     Utilities.formatDate(new Date(), 'Europe/Budapest', 'yyyy-MM-dd'),
     word,
     entry.ipa,
     numbered_(entry.translations),
     numbered_(entry.synonyms),
-    entry.usage || '',
-    etymologyText_(entry)
+    usage,
+    ety ? etymologyText_(entry) : ''
   ];
   var sh = sheet_();
   if (hit) sh.getRange(hit.index, 1, 1, 7).setValues([row]);
@@ -188,25 +201,28 @@ var SYSTEM_PROMPT = [
 
 var LEVEL = { type: 'string', enum: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] };
 var ITEM = { type: 'object', properties: { text: { type: 'string' }, cefr: LEVEL }, required: ['text', 'cefr'] };
-var ENTRY_TOOL = {
-  name: 'save_entry',
-  description: 'Szótári bejegyzés mentése.',
-  input_schema: {
-    type: 'object',
-    properties: {
-      ipa: { type: 'string' },
-      translations: { type: 'array', items: ITEM },
-      synonyms: { type: 'array', items: ITEM },
-      usage: { type: 'string' },
-      etymology_components: { type: 'array', items: { type: 'string' } },
-      etymology_development: { type: 'string' },
-      spelling_note: { type: 'string' }
-    },
-    required: ['ipa', 'translations', 'synonyms', 'usage', 'etymology_components', 'etymology_development']
+function entryTool_(ety) {
+  var props = {
+    ipa: { type: 'string' },
+    translations: { type: 'array', items: ITEM },
+    synonyms: { type: 'array', items: ITEM },
+    usage: { type: 'string' },
+    spelling_note: { type: 'string' }
+  };
+  var required = ['ipa', 'translations', 'synonyms', 'usage'];
+  if (ety) {
+    props.etymology_components = { type: 'array', items: { type: 'string' } };
+    props.etymology_development = { type: 'string' };
+    required.push('etymology_components', 'etymology_development');
   }
-};
+  return {
+    name: 'save_entry',
+    description: 'Szótári bejegyzés mentése.',
+    input_schema: { type: 'object', properties: props, required: required }
+  };
+}
 
-function askClaude_(word) {
+function askClaude_(word, ety) {
   var props = PropertiesService.getScriptProperties();
   var key = props.getProperty('ANTHROPIC_API_KEY');
   if (!key) throw new Error('Hiányzik az ANTHROPIC_API_KEY a szkripttulajdonságokból.');
@@ -214,9 +230,9 @@ function askClaude_(word) {
     model: props.getProperty('MODEL') || 'claude-sonnet-5-5',
     max_tokens: 4000,
     system: SYSTEM_PROMPT,
-    tools: [ENTRY_TOOL],
+    tools: [entryTool_(ety)],
     tool_choice: { type: 'auto' },
-    messages: [{ role: 'user', content: 'Tétel: ' + word + '\nHívd meg a save_entry eszközt a bejegyzéssel.' }]
+    messages: [{ role: 'user', content: 'Tétel: ' + word + (ety ? '' : '\nEtimológia most nem kell: az etymology_* mezőket hagyd ki.') + '\nHívd meg a save_entry eszközt a bejegyzéssel.' }]
   };
   var resp = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
     method: 'post',
@@ -242,5 +258,5 @@ function askClaude_(word) {
 
 /** Kézi teszt az Apps Script szerkesztőből: futtasd, és nézd a naplót. */
 function teszt() {
-  Logger.log(JSON.stringify(lookupOne_('forestalled', true), null, 2));
+  Logger.log(JSON.stringify(lookupOne_('forestalled', true, true), null, 2));
 }

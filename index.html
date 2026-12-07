@@ -81,6 +81,8 @@
   button.danger { color: var(--err); border-color: var(--err); }
   button.danger-fill { border: 0; border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; background: var(--err); color: var(--bg); font-weight: 600; }
   .hist-err { color: var(--err); font-size: 13px; flex-basis: 100%; }
+  label.toggle { display: flex; align-items: center; gap: 8px; margin: 10px 2px 0; font-size: 14px; color: var(--ink); cursor: pointer; }
+  label.toggle input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -103,6 +105,7 @@
       <textarea id="q" rows="1" placeholder="angol szó vagy kifejezés…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
       <button class="primary" id="go" type="submit">Keres</button>
     </form>
+    <label class="toggle"><input type="checkbox" id="etyToggle"> Etimológia ennél a keresésnél</label>
     <p class="hint">Több tételt vesszővel vagy új sorral válassz el. ReadEra-ból: jelöld ki a szót → Megosztás → Szótár.</p>
     <div class="status" id="status" hidden></div>
     <div id="results"></div>
@@ -123,6 +126,7 @@
     <input type="url" id="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
     <label for="token">Token (az APP_TOKEN szkripttulajdonság)</label>
     <input type="password" id="token" autocomplete="off">
+    <label class="toggle"><input type="checkbox" id="etyDefault"> Etimológia alapértelmezésben (a Keresés lapon keresésenként átállítható)</label>
     <label for="sheet">Táblázat linkje</label>
     <input type="url" id="sheet" autocomplete="off">
     <div class="row">
@@ -245,6 +249,7 @@
       card.append(us);
     }
     const ety = el('div', 'sec');
+    ety.hidden = !!opts.hideEty || !String(r.etymology || '').trim();
     ety.append(el('h3', null, 'Etimológia'));
     const body = el('div', 'ety cp');
     copyOnTap(body, ety.firstChild, String(r.etymology || ''));
@@ -281,9 +286,10 @@
     busy = true; $('go').disabled = true;
     setStatus($('status'), 'Keresés: ' + q + ' …');
     try {
-      const data = await api({ action: 'lookup', q, force });
+      const withEty = $('etyToggle').checked;
+      const data = await api({ action: 'lookup', q, force, ety: withEty });
       const box = $('results');
-      box.replaceChildren(...data.results.map(renderCard));
+      box.replaceChildren(...data.results.map(r => renderCard(r, { hideEty: !withEty })));
       setStatus($('status'), '');
       historyLoaded = false;
     } catch (e) {
@@ -408,10 +414,16 @@
   $('more').addEventListener('click', () => loadHistory(false));
 
   /* ---------- settings ---------- */
-  function fillSettings() { const c = cfg(); $('url').value = c.url; $('token').value = c.token; $('sheet').value = c.sheet; }
+  const etyDefault = () => store.get('ety', '1') !== '0';
+  function fillSettings() {
+    const c = cfg(); $('url').value = c.url; $('token').value = c.token; $('sheet').value = c.sheet;
+    $('etyDefault').checked = etyDefault(); $('etyToggle').checked = etyDefault();
+  }
   $('save').addEventListener('click', () => {
     store.set('url', $('url').value.trim()); store.set('token', $('token').value);
     store.set('sheet', $('sheet').value.trim() || DEFAULT_SHEET);
+    store.set('ety', $('etyDefault').checked ? '1' : '0');
+    $('etyToggle').checked = $('etyDefault').checked;
     setStatus($('sstatus'), 'Elmentve.'); historyLoaded = false;
   });
   $('test').addEventListener('click', async () => {
