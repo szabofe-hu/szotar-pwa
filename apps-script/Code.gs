@@ -172,14 +172,34 @@ function lookupOne_(word, force, ety) {
   return res;
 }
 
+/**
+ * A modell néha tömb helyett szöveget ad egy tömb típusú mezőben (pl. JSON-szövegként
+ * vagy soronként). Mindig tömböt ad vissza, hogy a .map ne dőljön el.
+ */
+function asList_(v) {
+  if (Array.isArray(v)) return v;
+  if (v == null || v === '') return [];
+  if (typeof v === 'string') {
+    var t = v.trim();
+    if (/^[\[{]/.test(t)) {
+      try { var parsed = JSON.parse(t); return Array.isArray(parsed) ? parsed : [parsed]; } catch (err) {}
+    }
+    return t.split(/\r?\n/).map(function (x) { return x.replace(/^\s*(?:[•\-*]|\d+\.)\s*/, '').trim(); }).filter(Boolean);
+  }
+  return [v];
+}
+
 function numbered_(list) {
-  return (list || [])
-    .map(function (x, i) { return (i + 1) + '. ' + x.text + ' (' + x.cefr + ')'; })
+  return asList_(list)
+    .map(function (x, i) {
+      if (typeof x === 'string') return (i + 1) + '. ' + x;
+      return (i + 1) + '. ' + x.text + (x.cefr ? ' (' + x.cefr + ')' : '');
+    })
     .join(';\n');
 }
 
 function etymologyText_(e) {
-  var lines = (e.etymology_components || []).map(function (c) { return '• ' + c; });
+  var lines = asList_(e.etymology_components).map(function (c) { return '• ' + c; });
   if (e.etymology_development) lines.push(e.etymology_development);
   if (e.spelling_note) lines.push('Helyesírás: ' + e.spelling_note);
   return lines.join('\n');
