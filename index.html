@@ -319,9 +319,15 @@
     history.replaceState(null, '', location.pathname);
     const q = cleanShared(raw);
     if (!q) return;
-    $('q').value = q;
-    if (q.split(' ').length <= 6) lookup(q);
-    else setStatus($('status'), 'Hosszabb szöveg érkezett: szűkítsd a kifejezésre, majd koppints a Keres gombra.');
+    // Don't search automatically: prefill the box so the user can edit it, then tap Keres.
+    showTab('lookup');
+    const box = $('q');
+    box.value = q;
+    box.focus();
+    box.setSelectionRange(q.length, q.length);
+    setStatus($('status'), q.split(' ').length <= 6
+      ? 'Megosztott szöveg betöltve: javítsd, ha kell, majd koppints a Keres gombra.'
+      : 'Hosszabb szöveg érkezett: szűkítsd a kifejezésre, majd koppints a Keres gombra.');
   }
 
   /* ---------- history ---------- */
