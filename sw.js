@@ -1,4 +1,4 @@
-const CACHE = 'szotar-v6';
+const CACHE = 'szotar-v7';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
